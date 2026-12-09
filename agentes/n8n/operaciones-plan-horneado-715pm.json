@@ -1,0 +1,371 @@
+{
+  "name": "Café Lapinou - Operaciones · Plan de horneado 7:15pm",
+  "nodes": [
+    {
+      "name": "Lun-Sáb 7:15pm",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "15 19 * * 1-6"
+            }
+          ]
+        }
+      },
+      "id": "7ad64cd0-1a5c-4122-8410-d249571d946b"
+    },
+    {
+      "name": "Probar ahora",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {},
+      "id": "ee7280d1-fa13-40ff-ab99-1924bced3254"
+    },
+    {
+      "name": "Pedir plan a Operaciones",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://cafelapinou.app.n8n.cloud/webhook/<RUTA_SECRETA_OPERACIONES>",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "pregunta",
+              "value": "Plan de horneado para el siguiente día de apertura"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 240000
+        }
+      },
+      "id": "05b1c211-89c4-4105-8c54-26cd568657e4"
+    },
+    {
+      "name": "Partir en mensajes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const t = ($input.first().json.respuesta || '').trim();\nconst dia = $input.first().json.dia;\nconst partes = []; let resto = t;\nwhile (resto.length > 1500) { let i = resto.lastIndexOf('\\n', 1500); if (i < 500) i = 1500; partes.push(resto.slice(0, i)); resto = resto.slice(i).trim(); }\npartes.push(resto);\nreturn partes.map((p, i) => ({ json: { body: p, dia, primero: i === 0, completo: t } }));"
+      },
+      "id": "98882019-2722-46d9-9386-52453b6ccf43"
+    },
+    {
+      "name": "Enviar plan por WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/<TWILIO_ACCOUNT_SID>/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "whatsapp:+5212222934153"
+            },
+            {
+              "name": "From",
+              "value": "whatsapp:+16187406602"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "O09EV4TkUIcdTCT4",
+          "name": "Unnamed credential"
+        }
+      },
+      "id": "34367f5c-d2ec-4050-8379-02a31779d188"
+    },
+    {
+      "name": "Esperar entrega (25 s)",
+      "webhookId": "lapinou-ops-wait-1",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "executeOnce": true,
+      "position": [
+        880,
+        100
+      ],
+      "parameters": {
+        "amount": 25
+      },
+      "id": "9e335d63-2945-4f19-9d29-3f0c340f6594"
+    },
+    {
+      "name": "Revisar estado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        1100,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.twilio.com/2010-04-01/Accounts/<TWILIO_ACCOUNT_SID>/Messages/{{ $('Enviar plan por WhatsApp').first().json.sid }}.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "O09EV4TkUIcdTCT4",
+          "name": "Unnamed credential"
+        }
+      },
+      "id": "04e7c6c4-aea6-4d22-bc39-4e962be2de6d"
+    },
+    {
+      "name": "¿No se entregó?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f1",
+              "leftValue": "={{ ['failed','undelivered'].includes($json.status) || !$('Enviar plan por WhatsApp').first().json.sid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "df8ef2b7-c9fe-46d2-9323-4ff2b185b2ef"
+    },
+    {
+      "name": "Enviar aviso (plantilla)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/<TWILIO_ACCOUNT_SID>/Messages.json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "whatsapp:+5212222934153"
+            },
+            {
+              "name": "From",
+              "value": "whatsapp:+16187406602"
+            },
+            {
+              "name": "ContentSid",
+              "value": "HXb12b5e53f0397d32d1aad2484d8889f1"
+            },
+            {
+              "name": "ContentVariables",
+              "value": "={{ JSON.stringify({ '1': $('Partir en mensajes').first().json.dia }) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "O09EV4TkUIcdTCT4",
+          "name": "Unnamed credential"
+        }
+      },
+      "id": "742e679d-a03d-4223-b30b-8f0068bca075"
+    },
+    {
+      "name": "Copia por correo",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "position": [
+        1540,
+        250
+      ],
+      "parameters": {
+        "sendTo": "cafelapinou@gmail.com",
+        "subject": "=🥐 Plan de horneado — {{ $('Partir en mensajes').first().json.dia }}",
+        "emailType": "text",
+        "message": "={{ $('Partir en mensajes').first().json.completo }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "5XmJ311yhVLJZ7Lf",
+          "name": "Gmail account"
+        }
+      },
+      "id": "18e6b224-f678-4ebf-b47a-aaf6f70922c0",
+      "webhookId": "4e47d8a2-23bc-4e77-b17a-47dfed748817"
+    }
+  ],
+  "connections": {
+    "Lun-Sáb 7:15pm": {
+      "main": [
+        [
+          {
+            "node": "Pedir plan a Operaciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Probar ahora": {
+      "main": [
+        [
+          {
+            "node": "Pedir plan a Operaciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedir plan a Operaciones": {
+      "main": [
+        [
+          {
+            "node": "Partir en mensajes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Partir en mensajes": {
+      "main": [
+        [
+          {
+            "node": "Enviar plan por WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar plan por WhatsApp": {
+      "main": [
+        [
+          {
+            "node": "Esperar entrega (25 s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar entrega (25 s)": {
+      "main": [
+        [
+          {
+            "node": "Revisar estado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revisar estado": {
+      "main": [
+        [
+          {
+            "node": "¿No se entregó?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿No se entregó?": {
+      "main": [
+        [
+          {
+            "node": "Enviar aviso (plantilla)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Copia por correo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Copia por correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Mexico_City",
+    "executionOrder": "v1"
+  }
+}

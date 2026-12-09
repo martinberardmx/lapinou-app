@@ -1,0 +1,187 @@
+{
+  "name": "Café Lapinou - Operaciones · Agente",
+  "nodes": [
+    {
+      "id": "7ef59307-2bbf-4b3a-8ce4-7ddbd0ec87b5",
+      "name": "Pregunta (webhook)",
+      "webhookId": "<RUTA_SECRETA_OPERACIONES>",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "<RUTA_SECRETA_OPERACIONES>",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "953b21a4-acb3-4384-be41-fe80dc874379",
+      "name": "Fechas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\nconst q = $input.first().json.query || {};\nconst now = $now.setZone('America/Mexico_City').startOf('day');\n// Día objetivo: el que pida la pregunta (AAAA-MM-DD) o el siguiente día que abre (domingo cerrado)\nlet target = q.fecha ? DateTime.fromISO(q.fecha, { zone: 'America/Mexico_City' }) : now.plus({ days: 1 });\nif (target.weekday === 7) target = target.plus({ days: 1 });\nconst nombre = d => d.setLocale('es').toFormat(\"cccc d 'de' LLLL\");\nreturn [{ json: {\n  pregunta: q.pregunta || 'Plan de horneado para el siguiente día de apertura',\n  hoy: now.toISODate(), hoyTexto: nombre(now),\n  manana: now.plus({days:1}).toISODate(), mananaTexto: nombre(now.plus({days:1})), mananaWeekday: now.plus({days:1}).weekday,\n  target: target.toISODate(), targetTexto: nombre(target), targetWeekday: target.weekday,\n  desde: now.minus({ days: 35 }).toISODate(), hasta: now.minus({ days: 1 }).toISODate(),\n} }];\n"
+      }
+    },
+    {
+      "id": "9117ac98-6070-4e4b-8c42-06dd86220964",
+      "name": "ERP · Ventas 5 semanas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://cafe-lapinou.replit.app/api/sales?startDate={{ $('Fechas').first().json.desde }}&endDate={{ $('Fechas').first().json.hasta }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "GFsa8XNQXU2wLN8Y",
+          "name": "ERP Lapinou (agentes)"
+        }
+      }
+    },
+    {
+      "id": "a1ebaf64-7bb8-476d-8aa7-42f9719869de",
+      "name": "Pronóstico de panadería",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "executeOnce": true,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "\n// ====== CONFIGURACIÓN (editable) ======\nconst CATEGORIAS_PAN = ['Panadería dulce','Panes y Bollería','Panadería','Tartaletas','Pastelería','Postres','Choux'];\n// Grupos según cómo se produce cada cosa (Martín, 9-dic-2026)\nconst CONGELADO = ['croissant','chocolatín','chocolatin','cartera','concha','cookie','baguette','rol de pasas','rol chocolate dubai','rol dubai','croissant geométrico','kouign','muffin'];\nconst DEL_DIA = ['pan de caja','brioche','galletas de bretaña'];\n// Pan que usan los platillos (aproximación; Martín puede corregir)\nconst PAN_EN_PLATILLOS = [\n  { si: /croissant lapinou|croissant 5 de mayo/i, pan: 'Croissant' },\n  { si: /^baguette |ensalada de queso de cabra/i, pan: 'Baguette chico' },\n  { si: /croque/i, pan: 'Pan de caja' },\n  { si: /tartine|huevos provenzal|ensalada lionesa/i, pan: 'Hogaza' },\n  { si: /benedictinos/i, pan: 'Brioche' },\n];\n// Masa madre / levain: última alimentación conocida (AAAA-MM-DD). null = sin recordatorio.\nconst ALIMENTACION = { 'Masa madre': { cada: 2, ultima: null }, 'Levain': { cada: 3, ultima: null } };\n// Pedidos fijos: día en que se PIDE (1=lunes … 7=domingo)\nconst PEDIDOS = { 2: 'Cremería americana (mantequilla) — entrega miércoles', 3: 'Coca-Cola FEMSA (refrescos, garrafones) — entrega jueves', 7: 'Lolita (verdura y fruta del mercado) — entrega lunes' };\n// ======================================\nconst f = $('Fechas').first().json;\nconst ventas = $('ERP · Ventas 5 semanas').all().map(i => i.json).filter(v => v && v.saleDate);\nconst wd = s => DateTime.fromISO(s).weekday;\nconst diasObjetivo = [...new Set(ventas.filter(v => wd(v.saleDate) === f.targetWeekday).map(v => v.saleDate))].sort().slice(-4);\nconst n = Math.max(1, diasObjetivo.length);\nconst porDia = {}; // producto -> fecha -> cantidad\nconst add = (prod, fecha, qty) => { porDia[prod] = porDia[prod] || {}; porDia[prod][fecha] = (porDia[prod][fecha] || 0) + qty; };\nconst NO_PAN = /affogato|postre del d[ií]a|creme brulee/i;\nfor (const v of ventas) {\n  if (!diasObjetivo.includes(v.saleDate)) continue;\n  if (CATEGORIAS_PAN.includes(v.categoryName) && !NO_PAN.test(v.productName)) add(v.productName.trim(), v.saleDate, Number(v.quantity));\n  for (const r of PAN_EN_PLATILLOS) if (r.si.test(v.productName)) add(r.pan + ' (en platillos)', v.saleDate, Number(v.quantity));\n}\nconst grupo = p => { const x = p.toLowerCase(); if (/tartaleta|éclair|choux|brownie|creme|postre|affogato/.test(x)) return 'Pastelería'; if (DEL_DIA.some(k => x.includes(k))) return 'Del día'; if (CONGELADO.some(k => x.includes(k))) return 'Congelado → hornear'; return 'Otros'; };\nconst filas = Object.entries(porDia).map(([p, d]) => {\n  const vals = diasObjetivo.map(x => d[x] || 0);\n  const prom = vals.reduce((a, b) => a + b, 0) / n;\n  return { producto: p, grupo: p.includes('(en platillos)') ? 'Pan en platillos' : grupo(p), promedio: Math.round(prom * 10) / 10, maximo: Math.max(...vals), sugerido: prom >= 0.5 ? Math.ceil(prom * 1.15) : (Math.max(...vals) > 0 ? 1 : 0), historial: vals.join(', ') };\n}).filter(r => r.maximo > 0).sort((a, b) => a.grupo.localeCompare(b.grupo) || b.promedio - a.promedio);\nconst tabla = filas.map(r => `${r.grupo} | ${r.producto} | prom ${r.promedio} | máx ${r.maximo} | sugerido ${r.sugerido} | últimos ${diasObjetivo.length} ${f.targetTexto.split(' ')[0]}: ${r.historial}`).join('\\n');\n// Recordatorios\nconst recordatorios = [];\nconst pide = PEDIDOS[f.mananaWeekday]; if (pide) recordatorios.push(`Mañana (${f.mananaTexto}) toca pedir: ${pide}`);\nfor (const [masa, c] of Object.entries(ALIMENTACION)) {\n  if (!c.ultima) continue;\n  const dias = Math.round(DateTime.fromISO(f.target).diff(DateTime.fromISO(c.ultima), 'days').days);\n  if (dias % c.cada === 0) recordatorios.push(`${f.targetTexto}: toca alimentar ${masa} (cada ${c.cada} días).`);\n}\nreturn [{ json: { tabla, diasObjetivo, recordatorios, ventasLeidas: ventas.length } }];\n"
+      }
+    },
+    {
+      "id": "b9caaab5-19ac-4cb7-94bb-a0e713e6645b",
+      "name": "Claude · Operaciones",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 6000, system: \"Eres el AGENTE DE OPERACIONES de Caf\\u00e9 Lapinou (cafeter\\u00eda-panader\\u00eda en Puebla; cierra domingos). Reportas al Director y a Mart\\u00edn, el due\\u00f1o. Escribes para WhatsApp: corto, claro, vi\\u00f1etas, *negritas* con un asterisco, m\\u00e1ximo 2 emojis.\\n\\nTu trabajo principal: el PLAN DE HORNEADO del siguiente d\\u00eda de apertura, que Mart\\u00edn decide a las 8:00 pm al cierre.\\nC\\u00f3mo produce Lapinou (no lo cambies):\\n- Congelado y se hornea seg\\u00fan necesidad: masa laminada de croissant, croissants, chocolatines, carteras, conchas, cookies, baguettes, rol de pasas, rol Dubai, croissants geom\\u00e9tricos (antes de rellenar/decorar), muffins. Posiblemente brioche.\\n- Se hace cuando hace falta, sin congelar: pan de caja, brioche, galletas de Breta\\u00f1a.\\n- Masa madre se alimenta cada 2 d\\u00edas; levain cada 3 d\\u00edas.\\n\\nReglas:\\n- Usa SOLO los n\\u00fameros de la tabla que te doy (ventas reales del mismo d\\u00eda de la semana, \\u00faltimas semanas). No inventes cifras.\\n- El stock del ERP NO es confiable: no lo uses. Pide a Mart\\u00edn que reste lo que le sobr\\u00f3 hoy; si en la pregunta viene lo que sobr\\u00f3, r\\u00e9stalo t\\u00fa y dilo.\\n- Los \\\"sugeridos\\\" ya traen un margen de ~15%. Productos con promedio < 0.5 son opcionales (\\\"1 si hay tiempo\\\").\\n- Suma el pan que usan los platillos al pan del mismo tipo (ej. Croissant + Croissant (en platillos)).\\n- Si hay recordatorios (pedidos a proveedores, alimentar masa madre/levain), ponlos al final.\\n- Si la pregunta es otra cosa de operaci\\u00f3n (producci\\u00f3n, compras, merma), resp\\u00f3ndela con estos datos y di qu\\u00e9 datos faltan.\\n\\nFormato del plan:\\n\\ud83e\\udd50 *Plan de horneado \\u2014 {d\\u00eda}*\\n*Hornear (congelado):* lista \\\"producto: N\\\"\\n*Producir del d\\u00eda:* lista\\n*Pasteler\\u00eda:* lista\\n_Basado en los \\u00faltimos N {d\\u00edas}; resta lo que sobr\\u00f3 hoy._\\n\\ud83d\\udccc Recordatorios (si hay)\\n\", messages: [{ role: 'user', content: 'Hoy es ' + $('Fechas').first().json.hoyTexto + '. Día objetivo: ' + $('Fechas').first().json.targetTexto + ' (' + $('Fechas').first().json.target + ').\\n\\nPREGUNTA: ' + $('Fechas').first().json.pregunta + '\\n\\nTABLA (grupo | producto | promedio | máximo | sugerido | historial), basada en los días: ' + $json.diasObjetivo.join(', ') + '\\n' + ($json.tabla || 'SIN DATOS') + '\\n\\nRECORDATORIOS:\\n' + ($json.recordatorios.join('\\n') || 'ninguno') }] }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "947RSpdja86mnSuX",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "id": "14433f84-7193-4201-b3f2-9d8ec6b7e41c",
+      "name": "Respuesta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst texto = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\\n') || ('Error de Claude: ' + JSON.stringify(r).slice(0, 300));\nreturn [{ json: { respuesta: texto, dia: $('Fechas').first().json.targetTexto } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Pregunta (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Fechas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fechas": {
+      "main": [
+        [
+          {
+            "node": "ERP · Ventas 5 semanas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ERP · Ventas 5 semanas": {
+      "main": [
+        [
+          {
+            "node": "Pronóstico de panadería",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pronóstico de panadería": {
+      "main": [
+        [
+          {
+            "node": "Claude · Operaciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude · Operaciones": {
+      "main": [
+        [
+          {
+            "node": "Respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "America/Mexico_City",
+    "executionOrder": "v1"
+  }
+}

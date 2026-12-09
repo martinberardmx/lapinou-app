@@ -35,8 +35,8 @@ Martín (WhatsApp, número de administración)
 
 ## Fases
 
-1. **Base:** memoria de empresa + Director con resumen diario (8am) por WhatsApp. ← en curso
-2. Operaciones (producción de panadería, compras, costeo de recetas)
+1. **Base:** memoria de empresa + Director con resumen diario (8am) por WhatsApp. ✅
+2. **Operaciones** ✅ v1 (dic 2026): plan de horneado lun-sáb 7:15pm por WhatsApp (ventas del mismo día de la semana, últimas 4 semanas + pan en platillos), recordatorios de pedidos fijos; el Director delega en él (herramienta `agente_operaciones`). Pendiente: alimentación de masa madre/levain, compras por proveedor, alertas de margen
 3. Marketing y redes
 4. Finanzas y control de gestión
 5. Clientes y lealtad
